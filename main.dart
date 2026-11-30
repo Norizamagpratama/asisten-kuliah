@@ -7,6 +7,7 @@ const gelap = Color(0xFF1E1B4B);
 const hari = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const bobot = {'A': 4.0, 'B+': 3.5, 'B': 3.0, 'C+': 2.5, 'C': 2.0, 'D': 1.0, 'E': 0.0};
 const batasHadir = 75.0; // batas minimal kehadiran (%)
+const batasCumlaude = 3.5; // batas IPK cum laude (sesuaikan dengan aturan kampus)
 
 // ================== PENYIMPANAN LOKAL ==================
 class Db {
@@ -172,7 +173,7 @@ class App extends StatelessWidget {
   const App({super.key});
   @override
   Widget build(BuildContext c) => MaterialApp(
-        title: 'Asisten Kuliah',
+        title: 'Asisten Mahasiswa',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(colorSchemeSeed: warna, useMaterial3: true, scaffoldBackgroundColor: const Color(0xFFF5F5FB)),
         home: const Splash(),
@@ -201,7 +202,7 @@ class _SplashState extends State<Splash> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Logo(120),
             SizedBox(height: 24),
-            Text('Asisten Kuliah', style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
+            Text('Asisten Mahasiswa', style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.bold)),
             SizedBox(height: 6),
             Text('Tugas • Jadwal • Absensi • IPK', style: TextStyle(color: Colors.white70)),
           ]),
@@ -606,6 +607,96 @@ class _HomeState extends State<Home> {
     );
   }
 
+  void formTarget() async {
+    final t = TextEditingController(text: '${(prev['target'] as num?)?.toInt() ?? 144}');
+    await form(context, 'Total SKS untuk Lulus', (set) => Column(children: [
+          const Padding(
+            padding: EdgeInsets.only(bottom: 10),
+            child: Text('Contoh: 144 SKS untuk S1. Sesuaikan dengan kurikulum kampusmu.', style: TextStyle(color: Colors.grey)),
+          ),
+          tf(t, 'Total SKS kelulusan', num: true),
+        ]), () {
+      final v = int.tryParse(t.text);
+      if (v == null || v < 1) {
+        snack('Isi total SKS dengan angka');
+        return false;
+      }
+      prev['target'] = v;
+      return true;
+    });
+    refresh();
+  }
+
+  Widget cumlaudeCard() {
+    final total = ipkTotal(), sks = sksTotal();
+    final target = (prev['target'] as num?)?.toInt() ?? 144;
+    final sisa = target - sks;
+    final butuh = sisa > 0 ? (batasCumlaude * target - total * sks) / sisa : 0.0;
+    final adaDE = mk.any((m) => m['nilai'] == 'D' || m['nilai'] == 'E');
+    String judul, ket;
+    Color c;
+    IconData ic;
+    if (sks == 0) {
+      judul = 'Belum bisa dihitung';
+      ket = 'Isi nilai mata kuliah atau IPK semester lalu dulu.';
+      c = Colors.grey;
+      ic = Icons.hourglass_empty;
+    } else if (sisa <= 0) {
+      final ok = total >= batasCumlaude;
+      judul = ok ? 'Memenuhi syarat IPK cum laude' : 'Tidak memenuhi syarat IPK cum laude';
+      ket = 'IPK akhir ${total.toStringAsFixed(2)} dari batas ${batasCumlaude.toStringAsFixed(2)}.';
+      c = ok ? Colors.green : Colors.red;
+      ic = ok ? Icons.emoji_events : Icons.cancel_outlined;
+    } else if (butuh > 4.0 + 1e-9) {
+      judul = 'Sudah tidak memungkinkan cum laude';
+      ket = 'Sisa $sisa SKS butuh rata-rata nilai ${butuh.toStringAsFixed(2)}, melebihi nilai maksimal 4,00.';
+      c = Colors.red;
+      ic = Icons.cancel_outlined;
+    } else if (butuh <= 0) {
+      judul = 'Aman untuk cum laude';
+      ket = 'IPK tetap di atas batas walau nilai sisanya serendah apa pun.';
+      c = Colors.green;
+      ic = Icons.emoji_events;
+    } else {
+      judul = 'Masih bisa cum laude';
+      ket = 'Di sisa $sisa SKS, kamu perlu rata-rata nilai minimal ${butuh.toStringAsFixed(2)}.';
+      c = butuh >= 3.7 ? Colors.orange.shade800 : Colors.green;
+      ic = Icons.emoji_events_outlined;
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Peluang Cum Laude', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          const SizedBox(height: 8),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(ic, color: c, size: 34),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(judul, style: TextStyle(color: c, fontWeight: FontWeight.bold, fontSize: 16)),
+                Text(ket),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Text('IPK sekarang ${total.toStringAsFixed(2)} • Batas ${batasCumlaude.toStringAsFixed(2)} • Target lulus $target SKS',
+              style: const TextStyle(color: Colors.grey)),
+          if (adaDE)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text('Ada nilai D/E. Banyak kampus mensyaratkan tidak ada nilai D/E untuk cum laude.', style: TextStyle(color: Colors.orange)),
+            ),
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Syarat cum laude berbeda di tiap kampus (IPK, masa studi, dan lainnya). Cek buku pedoman akademikmu.', style: TextStyle(color: Colors.grey, fontSize: 12)),
+          ),
+          TextButton.icon(onPressed: formTarget, icon: const Icon(Icons.edit_outlined), label: const Text('Ubah total SKS lulus')),
+        ]),
+      ),
+    );
+  }
+
   void formPrev() async {
     final i = TextEditingController(text: (prev['ipk'] as num) == 0 ? '' : prev['ipk'].toString());
     final s = TextEditingController(text: (prev['sks'] as num) == 0 ? '' : prev['sks'].toString());
@@ -653,6 +744,7 @@ class _HomeState extends State<Home> {
           ]),
         ),
       ),
+      cumlaudeCard(),
       Card(
         child: ListTile(
           leading: const Icon(Icons.history_edu),
